@@ -9,7 +9,10 @@ interface HeaderProps {
 }
 
 export function Header({ title, subtitle, onOpenMenu }: HeaderProps) {
-  const { user, role, signOut } = useAuth();
+  const { profile, role, signOut } = useAuth();
+
+  const fullName = profile?.full_name?.trim() || 'Usuario';
+
   const roleLabel =
     role === 'admin'
       ? 'Administrador'
@@ -35,12 +38,12 @@ export function Header({ title, subtitle, onOpenMenu }: HeaderProps) {
       </div>
 
       <div className="header__right">
-        {user?.email && (
-          <span className="header__user-email" title={user.email}>
-            {user.email}
-            {roleLabel ? ` · ${roleLabel}` : ''}
-          </span>
-        )}
+        <div className="header__user-info">
+          <span className="header__user-name">{fullName}</span>
+          {roleLabel && (
+            <span className="header__user-role">{roleLabel}</span>
+          )}
+        </div>
         <button
           type="button"
           className="header__logout-btn"

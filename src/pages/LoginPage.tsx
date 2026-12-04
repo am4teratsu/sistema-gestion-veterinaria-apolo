@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate } from 'react-router-dom';
-import { AlertCircle, Lock, Mail, Stethoscope } from 'lucide-react';
+import { AlertCircle, Lock, Mail } from 'lucide-react';
+import logoWeb from '../assets/logo-web.png';
 import { useAuth } from '../contexts/AuthContext';
 import './LoginPage.css';
 
@@ -37,13 +38,12 @@ export function LoginPage() {
     <div className="login-page">
       <div className="login-card">
         <div className="login-card__header">
-          <div className="login-card__icon">
-            <Stethoscope size={24} strokeWidth={2} aria-hidden="true" />
-          </div>
-          <h1 className="login-card__title">Gestión Clínica Veterinaria</h1>
-          <p className="login-card__subtitle">
-            Proyecto Grupo Apolo · Acceso al sistema
-          </p>
+          <img
+            src={logoWeb}
+            alt="Logo Apolo"
+            className="login-card__logo"
+          />
+          <p className="login-card__subtitle">Acceso al sistema</p>
         </div>
 
         {!isConfigured && (

@@ -1,6 +1,8 @@
 # Contexto del Proyecto — Grupo Apolo
 
-Este documento centraliza el alcance, las especificaciones técnicas, las historias de usuario y las restricciones del **Sistema de Gestión Clínica y Control Epidemiológico Veterinario** para mantener coherencia en todas las etapas de desarrollo.
+> **Nota:** Este archivo es documentación interna de referencia para desarrolladores. Para instalar y ejecutar el proyecto desde cero, consulta únicamente [README.md](../README.md).
+
+Este documento centraliza el alcance, las especificaciones técnicas, las historias de usuario y las restricciones del **Sistema de Gestión Clínica y Control Epidemiológico Veterinario Apolo** para mantener coherencia en todas las etapas de desarrollo.
 
 ---
 
@@ -70,4 +72,5 @@ El **Sprint 3 queda completamente excluido** del MVP. No se deben implementar ni
 
 - **No inventar** el nombre, dirección ni datos de una veterinaria real.
 - **No utilizar** información personal real. Todo dato de demostración deberá ser estrictamente ficticio e identificado como tal.
-- **No exponer** claves privadas ni credenciales de Supabase en el código fuente o repositorio. Usar variables de entorno (`VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`) y mantener `.env` excluido en `.gitignore`.
+- **No exponer** claves privadas ni credenciales de Supabase en el código fuente o repositorio. Usar variables de entorno (`VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`) y mantener `.env` y `.env.local` excluidos en `.gitignore`.
+- **Autorización por roles:** Los usuarios autenticados mediante Supabase Auth se vinculan a `public.profiles` con rol `admin` o `veterinarian` (predeterminado `veterinarian`). Las políticas RLS protegen las tablas operativas y reservan la gestión del catálogo `public.veterinarians` únicamente para `admin`.

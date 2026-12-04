@@ -1,25 +1,131 @@
 -- =============================================================================
--- SETUP_DATABASE.sql — Script consolidado del MVP (Sprint 2: HU-01 a HU-05)
--- Proyecto: Sistema de Gestión Clínica y Control Epidemiológico Veterinario
--- Grupo Apolo
+-- SETUP_DATABASE.sql — Instalador y actualizador único de base de datos
+-- Sistema de Gestión Clínica y Control Epidemiológico Veterinario Apolo
 --
--- Consolida en orden de ejecución:
---   1. supabase/migrations/202612040001_initial_mvp_schema.sql
---   2. supabase/migrations/202612040002_enable_rls_policies.sql
+-- Este único archivo SQL es idempotente y funciona para:
+--   1. Instalaciones nuevas en una base de datos vacía.
+--   2. Actualizaciones seguras de instalaciones anteriores de Apolo (sin perder
+--      registros existentes ni sobrescribir roles ya asignados).
+--   3. Re-ejecuciones sobre una base de datos ya actualizada (sin duplicar
+--      tablas, columnas, restricciones, índices, triggers ni políticas).
 --
--- Ejecutar manualmente en Supabase SQL Editor.
+-- Se ejecuta dentro de una transacción para evitar cambios parciales si ocurre
+-- algún error o si se detecta una estructura incompatible.
 -- =============================================================================
 
 BEGIN;
 
 -- =============================================================================
--- PARTE 1: Esquema inicial del MVP (Tablas, restricciones, índices y triggers)
+-- 1. Verificación previa de compatibilidad con versiones anteriores de Apolo
 -- =============================================================================
 
--- Extensión para generación de UUIDs
+DO $$
+DECLARE
+  v_has_clients BOOLEAN := to_regclass('public.clients') IS NOT NULL;
+  v_has_pets BOOLEAN := to_regclass('public.pets') IS NOT NULL;
+  v_has_appointments BOOLEAN := to_regclass('public.appointments') IS NOT NULL;
+  v_has_consultations BOOLEAN := to_regclass('public.consultations') IS NOT NULL;
+  v_has_pet_allergies BOOLEAN := to_regclass('public.pet_allergies') IS NOT NULL;
+  v_has_vaccinations BOOLEAN := to_regclass('public.vaccinations') IS NOT NULL;
+  v_has_profiles BOOLEAN := to_regclass('public.profiles') IS NOT NULL;
+  v_has_veterinarians BOOLEAN := to_regclass('public.veterinarians') IS NOT NULL;
+BEGIN
+  -- Evitar actualizar tablas hijas huérfanas sin sus tablas padre esperadas
+  IF v_has_pets AND NOT v_has_clients THEN
+    RAISE EXCEPTION 'Estructura incompatible: existe public.pets pero falta public.clients.';
+  END IF;
+
+  IF (v_has_appointments OR v_has_consultations OR v_has_pet_allergies OR v_has_vaccinations)
+     AND NOT v_has_pets THEN
+    RAISE EXCEPTION 'Estructura incompatible: existen tablas clínicas dependientes pero falta public.pets.';
+  END IF;
+
+  -- Verificar columnas clave en tablas existentes
+  IF v_has_clients AND NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'clients'
+      AND column_name = 'id' AND data_type = 'uuid'
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.clients: la columna id debe ser UUID.';
+  END IF;
+
+  IF v_has_clients AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clients' AND column_name = 'full_name')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clients' AND column_name = 'document_number')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clients' AND column_name = 'phone')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.clients: faltan columnas obligatorias del esquema de Apolo.';
+  END IF;
+
+  IF v_has_pets AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pets' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pets' AND column_name = 'owner_id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pets' AND column_name = 'name')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pets' AND column_name = 'species')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.pets: no corresponde al esquema de Apolo.';
+  END IF;
+
+  IF v_has_appointments AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'appointments' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'appointments' AND column_name = 'pet_id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'appointments' AND column_name = 'veterinarian_name')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'appointments' AND column_name = 'appointment_date')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'appointments' AND column_name = 'appointment_time')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.appointments: no corresponde al esquema de Apolo.';
+  END IF;
+
+  IF v_has_appointments AND EXISTS (
+    SELECT 1 FROM public.appointments
+    WHERE veterinarian_name IS NULL OR char_length(trim(veterinarian_name)) = 0
+  ) THEN
+    RAISE EXCEPTION 'No se puede migrar public.appointments: existen citas sin veterinarian_name.';
+  END IF;
+
+  IF v_has_profiles AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = 'role')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.profiles: no corresponde al esquema de Apolo.';
+  END IF;
+
+  IF v_has_veterinarians AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'veterinarians' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'veterinarians' AND column_name = 'full_name')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.veterinarians: no corresponde al esquema de Apolo.';
+  END IF;
+
+  IF v_has_consultations AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'consultations' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'consultations' AND column_name = 'pet_id' AND data_type = 'uuid')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.consultations: no corresponde al esquema de Apolo.';
+  END IF;
+
+  IF v_has_pet_allergies AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pet_allergies' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pet_allergies' AND column_name = 'pet_id' AND data_type = 'uuid')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.pet_allergies: no corresponde al esquema de Apolo.';
+  END IF;
+
+  IF v_has_vaccinations AND (
+    NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'vaccinations' AND column_name = 'id' AND data_type = 'uuid')
+    OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'vaccinations' AND column_name = 'pet_id' AND data_type = 'uuid')
+  ) THEN
+    RAISE EXCEPTION 'Estructura incompatible en public.vaccinations: no corresponde al esquema de Apolo.';
+  END IF;
+END;
+$$;
+
+-- =============================================================================
+-- 2. Extensiones y función utilitaria para updated_at
+-- =============================================================================
+
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- Función reutilizable para actualizar automáticamente updated_at
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -30,38 +136,129 @@ BEGIN
 END;
 $$;
 
+-- =============================================================================
+-- 3. Tablas, columnas faltantes, restricciones, índices y triggers
+-- =============================================================================
+
 -- -----------------------------------------------------------------------------
--- 1. clients (HU-01: Registro de clientes / tutores)
+-- 3.1 public.profiles (Perfiles y roles de acceso: admin | veterinarian)
 -- -----------------------------------------------------------------------------
-CREATE TABLE public.clients (
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'veterinarian',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'veterinarian',
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_profiles_role_valid'
+      AND conrelid = 'public.profiles'::regclass
+  ) THEN
+    ALTER TABLE public.profiles
+      ADD CONSTRAINT chk_profiles_role_valid CHECK (role IN ('admin', 'veterinarian'));
+  END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles (role);
+
+DROP TRIGGER IF EXISTS trg_profiles_updated_at ON public.profiles;
+CREATE TRIGGER trg_profiles_updated_at
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 3.2 public.clients (Tutores / clientes)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.clients (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   full_name TEXT NOT NULL,
   document_number TEXT NOT NULL,
   phone TEXT NOT NULL,
   email TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-  CONSTRAINT chk_clients_full_name_not_empty CHECK (char_length(trim(full_name)) > 0),
-  CONSTRAINT chk_clients_document_not_empty CHECK (char_length(trim(document_number)) > 0),
-  CONSTRAINT chk_clients_phone_not_empty CHECK (char_length(trim(phone)) > 0),
-  CONSTRAINT uq_clients_document_number UNIQUE (document_number),
-  CONSTRAINT chk_clients_email_format CHECK (
-    email IS NULL OR email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
-  )
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_clients_full_name ON public.clients (lower(full_name));
+ALTER TABLE public.clients
+  ADD COLUMN IF NOT EXISTS email TEXT,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_clients_full_name_not_empty'
+      AND conrelid = 'public.clients'::regclass
+  ) THEN
+    ALTER TABLE public.clients
+      ADD CONSTRAINT chk_clients_full_name_not_empty CHECK (char_length(trim(full_name)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_clients_document_not_empty'
+      AND conrelid = 'public.clients'::regclass
+  ) THEN
+    ALTER TABLE public.clients
+      ADD CONSTRAINT chk_clients_document_not_empty CHECK (char_length(trim(document_number)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_clients_phone_not_empty'
+      AND conrelid = 'public.clients'::regclass
+  ) THEN
+    ALTER TABLE public.clients
+      ADD CONSTRAINT chk_clients_phone_not_empty CHECK (char_length(trim(phone)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'uq_clients_document_number'
+      AND conrelid = 'public.clients'::regclass
+  ) THEN
+    ALTER TABLE public.clients
+      ADD CONSTRAINT uq_clients_document_number UNIQUE (document_number);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_clients_email_format'
+      AND conrelid = 'public.clients'::regclass
+  ) THEN
+    ALTER TABLE public.clients
+      ADD CONSTRAINT chk_clients_email_format CHECK (
+        email IS NULL OR email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+      );
+  END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_clients_full_name ON public.clients (lower(full_name));
+
+DROP TRIGGER IF EXISTS trg_clients_updated_at ON public.clients;
 CREATE TRIGGER trg_clients_updated_at
   BEFORE UPDATE ON public.clients
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 2. pets (HU-02: Registro de mascotas)
+-- 3.3 public.pets (Mascotas vinculadas a un tutor)
 -- -----------------------------------------------------------------------------
-CREATE TABLE public.pets (
+CREATE TABLE IF NOT EXISTS public.pets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_id UUID NOT NULL REFERENCES public.clients(id) ON DELETE RESTRICT,
   name TEXT NOT NULL,
@@ -70,58 +267,207 @@ CREATE TABLE public.pets (
   age_years INTEGER,
   sex TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-  CONSTRAINT chk_pets_name_not_empty CHECK (char_length(trim(name)) > 0),
-  CONSTRAINT chk_pets_species_not_empty CHECK (char_length(trim(species)) > 0),
-  CONSTRAINT chk_pets_age_non_negative CHECK (age_years IS NULL OR age_years >= 0)
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_pets_owner_id ON public.pets (owner_id);
-CREATE INDEX idx_pets_name ON public.pets (lower(name));
+ALTER TABLE public.pets
+  ADD COLUMN IF NOT EXISTS breed TEXT,
+  ADD COLUMN IF NOT EXISTS age_years INTEGER,
+  ADD COLUMN IF NOT EXISTS sex TEXT,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_pets_name_not_empty'
+      AND conrelid = 'public.pets'::regclass
+  ) THEN
+    ALTER TABLE public.pets
+      ADD CONSTRAINT chk_pets_name_not_empty CHECK (char_length(trim(name)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_pets_species_not_empty'
+      AND conrelid = 'public.pets'::regclass
+  ) THEN
+    ALTER TABLE public.pets
+      ADD CONSTRAINT chk_pets_species_not_empty CHECK (char_length(trim(species)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_pets_age_non_negative'
+      AND conrelid = 'public.pets'::regclass
+  ) THEN
+    ALTER TABLE public.pets
+      ADD CONSTRAINT chk_pets_age_non_negative CHECK (age_years IS NULL OR age_years >= 0);
+  END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_pets_owner_id ON public.pets (owner_id);
+CREATE INDEX IF NOT EXISTS idx_pets_name ON public.pets (lower(name));
+
+DROP TRIGGER IF EXISTS trg_pets_updated_at ON public.pets;
 CREATE TRIGGER trg_pets_updated_at
   BEFORE UPDATE ON public.pets
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 3. appointments (HU-03: Agendamiento de citas veterinarias)
+-- 3.4 public.veterinarians (Catálogo de profesionales veterinarios)
 -- -----------------------------------------------------------------------------
-CREATE TABLE public.appointments (
+CREATE TABLE IF NOT EXISTS public.veterinarians (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL,
+  specialty TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.veterinarians
+  ADD COLUMN IF NOT EXISTS specialty TEXT,
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_veterinarians_full_name_not_empty'
+      AND conrelid = 'public.veterinarians'::regclass
+  ) THEN
+    ALTER TABLE public.veterinarians
+      ADD CONSTRAINT chk_veterinarians_full_name_not_empty CHECK (char_length(trim(full_name)) > 0);
+  END IF;
+END;
+$$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_veterinarians_full_name_normalized
+  ON public.veterinarians (lower(trim(full_name)));
+
+CREATE INDEX IF NOT EXISTS idx_veterinarians_is_active
+  ON public.veterinarians (is_active);
+
+DROP TRIGGER IF EXISTS trg_veterinarians_updated_at ON public.veterinarians;
+CREATE TRIGGER trg_veterinarians_updated_at
+  BEFORE UPDATE ON public.veterinarians
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 3.5 public.appointments (Citas veterinarias y migración segura de veterinarios)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.appointments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pet_id UUID NOT NULL REFERENCES public.pets(id) ON DELETE RESTRICT,
+  veterinarian_id UUID REFERENCES public.veterinarians(id) ON DELETE RESTRICT,
   veterinarian_name TEXT NOT NULL,
   appointment_date DATE NOT NULL,
   appointment_time TIME NOT NULL,
   reason TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'Programada',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-  CONSTRAINT chk_appointments_vet_not_empty CHECK (char_length(trim(veterinarian_name)) > 0),
-  CONSTRAINT chk_appointments_reason_not_empty CHECK (char_length(trim(reason)) > 0),
-  CONSTRAINT chk_appointments_status_valid CHECK (status IN ('Programada', 'Cancelada', 'Atendida'))
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Evitar citas activas duplicadas para el mismo veterinario, fecha y hora.
--- Las citas con estado 'Cancelada' no bloquean el horario.
-CREATE UNIQUE INDEX idx_appointments_unique_active_slot
+ALTER TABLE public.appointments
+  ADD COLUMN IF NOT EXISTS veterinarian_id UUID REFERENCES public.veterinarians(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Programada',
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- Registrar en public.veterinarians únicamente los nombres ya presentes en citas previas
+-- (sin duplicados y sin insertar veterinarios ficticios de prueba)
+INSERT INTO public.veterinarians (full_name)
+SELECT DISTINCT ON (lower(trim(a.veterinarian_name))) trim(a.veterinarian_name)
+FROM public.appointments a
+WHERE a.veterinarian_name IS NOT NULL
+  AND char_length(trim(a.veterinarian_name)) > 0
+  AND NOT EXISTS (
+    SELECT 1
+    FROM public.veterinarians v
+    WHERE lower(trim(v.full_name)) = lower(trim(a.veterinarian_name))
+  )
+ORDER BY lower(trim(a.veterinarian_name)), a.created_at ASC;
+
+-- Asociar citas existentes que aún no tengan veterinarian_id
+UPDATE public.appointments a
+SET veterinarian_id = v.id
+FROM public.veterinarians v
+WHERE lower(trim(a.veterinarian_name)) = lower(trim(v.full_name))
+  AND a.veterinarian_id IS NULL;
+
+-- Garantizar que todas las citas tengan su veterinario asociado antes de fijar NOT NULL
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.appointments WHERE veterinarian_id IS NULL) THEN
+    RAISE EXCEPTION 'Existen citas sin veterinarian_id asociado después de la actualización.';
+  END IF;
+END;
+$$;
+
+ALTER TABLE public.appointments
+  ALTER COLUMN veterinarian_id SET NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_appointments_vet_not_empty'
+      AND conrelid = 'public.appointments'::regclass
+  ) THEN
+    ALTER TABLE public.appointments
+      ADD CONSTRAINT chk_appointments_vet_not_empty CHECK (char_length(trim(veterinarian_name)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_appointments_reason_not_empty'
+      AND conrelid = 'public.appointments'::regclass
+  ) THEN
+    ALTER TABLE public.appointments
+      ADD CONSTRAINT chk_appointments_reason_not_empty CHECK (char_length(trim(reason)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_appointments_status_valid'
+      AND conrelid = 'public.appointments'::regclass
+  ) THEN
+    ALTER TABLE public.appointments
+      ADD CONSTRAINT chk_appointments_status_valid CHECK (status IN ('Programada', 'Cancelada', 'Atendida'));
+  END IF;
+END;
+$$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_unique_active_vet_id_slot
+  ON public.appointments (veterinarian_id, appointment_date, appointment_time)
+  WHERE status <> 'Cancelada';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_unique_active_slot
   ON public.appointments (lower(trim(veterinarian_name)), appointment_date, appointment_time)
   WHERE status <> 'Cancelada';
 
-CREATE INDEX idx_appointments_pet_id ON public.appointments (pet_id);
-CREATE INDEX idx_appointments_date_status ON public.appointments (appointment_date, status);
+CREATE INDEX IF NOT EXISTS idx_appointments_pet_id ON public.appointments (pet_id);
+CREATE INDEX IF NOT EXISTS idx_appointments_veterinarian_id ON public.appointments (veterinarian_id);
+CREATE INDEX IF NOT EXISTS idx_appointments_date_status ON public.appointments (appointment_date, status);
 
+DROP TRIGGER IF EXISTS trg_appointments_updated_at ON public.appointments;
 CREATE TRIGGER trg_appointments_updated_at
   BEFORE UPDATE ON public.appointments
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 4. consultations (HU-04: Historial clínico)
+-- 3.6 public.consultations (Historial clínico)
 -- -----------------------------------------------------------------------------
-CREATE TABLE public.consultations (
+CREATE TABLE IF NOT EXISTS public.consultations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pet_id UUID NOT NULL REFERENCES public.pets(id) ON DELETE RESTRICT,
   appointment_id UUID REFERENCES public.appointments(id) ON DELETE SET NULL,
@@ -133,47 +479,94 @@ CREATE TABLE public.consultations (
   observations TEXT,
   weight_kg NUMERIC(6, 2),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-  CONSTRAINT chk_consultations_diagnosis_not_empty CHECK (char_length(trim(diagnosis)) > 0),
-  CONSTRAINT chk_consultations_weight_positive CHECK (weight_kg IS NULL OR weight_kg > 0)
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_consultations_pet_id ON public.consultations (pet_id);
-CREATE INDEX idx_consultations_appointment_id ON public.consultations (appointment_id);
-CREATE INDEX idx_consultations_date ON public.consultations (consultation_date DESC);
+ALTER TABLE public.consultations
+  ADD COLUMN IF NOT EXISTS appointment_id UUID REFERENCES public.appointments(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS veterinarian_name TEXT,
+  ADD COLUMN IF NOT EXISTS consultation_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  ADD COLUMN IF NOT EXISTS symptoms TEXT,
+  ADD COLUMN IF NOT EXISTS treatment TEXT,
+  ADD COLUMN IF NOT EXISTS observations TEXT,
+  ADD COLUMN IF NOT EXISTS weight_kg NUMERIC(6, 2),
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_consultations_diagnosis_not_empty'
+      AND conrelid = 'public.consultations'::regclass
+  ) THEN
+    ALTER TABLE public.consultations
+      ADD CONSTRAINT chk_consultations_diagnosis_not_empty CHECK (char_length(trim(diagnosis)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_consultations_weight_positive'
+      AND conrelid = 'public.consultations'::regclass
+  ) THEN
+    ALTER TABLE public.consultations
+      ADD CONSTRAINT chk_consultations_weight_positive CHECK (weight_kg IS NULL OR weight_kg > 0);
+  END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_consultations_pet_id ON public.consultations (pet_id);
+CREATE INDEX IF NOT EXISTS idx_consultations_appointment_id ON public.consultations (appointment_id);
+CREATE INDEX IF NOT EXISTS idx_consultations_date ON public.consultations (consultation_date DESC);
+
+DROP TRIGGER IF EXISTS trg_consultations_updated_at ON public.consultations;
 CREATE TRIGGER trg_consultations_updated_at
   BEFORE UPDATE ON public.consultations
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 5. pet_allergies (HU-04: Alergias registradas por mascota)
+-- 3.7 public.pet_allergies (Alergias registradas por mascota)
 -- -----------------------------------------------------------------------------
-CREATE TABLE public.pet_allergies (
+CREATE TABLE IF NOT EXISTS public.pet_allergies (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pet_id UUID NOT NULL REFERENCES public.pets(id) ON DELETE CASCADE,
   consultation_id UUID REFERENCES public.consultations(id) ON DELETE SET NULL,
   allergy_name TEXT NOT NULL,
   observations TEXT,
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  is_active BOOLEAN NOT NULL DEFAULT true,
-
-  CONSTRAINT chk_pet_allergies_name_not_empty CHECK (char_length(trim(allergy_name)) > 0)
+  is_active BOOLEAN NOT NULL DEFAULT true
 );
 
--- Evitar duplicar el nombre de la alergia para la misma mascota, permitiendo actualizarla.
-CREATE UNIQUE INDEX idx_pet_allergies_unique_pet_allergy
+ALTER TABLE public.pet_allergies
+  ADD COLUMN IF NOT EXISTS consultation_id UUID REFERENCES public.consultations(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS observations TEXT,
+  ADD COLUMN IF NOT EXISTS recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_pet_allergies_name_not_empty'
+      AND conrelid = 'public.pet_allergies'::regclass
+  ) THEN
+    ALTER TABLE public.pet_allergies
+      ADD CONSTRAINT chk_pet_allergies_name_not_empty CHECK (char_length(trim(allergy_name)) > 0);
+  END IF;
+END;
+$$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pet_allergies_unique_pet_allergy
   ON public.pet_allergies (pet_id, lower(trim(allergy_name)));
 
-CREATE INDEX idx_pet_allergies_pet_id ON public.pet_allergies (pet_id);
-CREATE INDEX idx_pet_allergies_active ON public.pet_allergies (pet_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_pet_allergies_pet_id ON public.pet_allergies (pet_id);
+CREATE INDEX IF NOT EXISTS idx_pet_allergies_active ON public.pet_allergies (pet_id, is_active);
 
 -- -----------------------------------------------------------------------------
--- 6. vaccinations (HU-05: Vacunación)
+-- 3.8 public.vaccinations (Registro de vacunación)
 -- -----------------------------------------------------------------------------
-CREATE TABLE public.vaccinations (
+CREATE TABLE IF NOT EXISTS public.vaccinations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pet_id UUID NOT NULL REFERENCES public.pets(id) ON DELETE RESTRICT,
   vaccine_name TEXT NOT NULL,
@@ -181,71 +574,262 @@ CREATE TABLE public.vaccinations (
   application_date DATE NOT NULL,
   next_dose_date DATE NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-  CONSTRAINT chk_vaccinations_name_not_empty CHECK (char_length(trim(vaccine_name)) > 0),
-  CONSTRAINT chk_vaccinations_next_dose_valid CHECK (next_dose_date >= application_date)
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_vaccinations_pet_id ON public.vaccinations (pet_id);
-CREATE INDEX idx_vaccinations_next_dose_date ON public.vaccinations (next_dose_date);
+ALTER TABLE public.vaccinations
+  ADD COLUMN IF NOT EXISTS batch_or_observation TEXT,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_vaccinations_name_not_empty'
+      AND conrelid = 'public.vaccinations'::regclass
+  ) THEN
+    ALTER TABLE public.vaccinations
+      ADD CONSTRAINT chk_vaccinations_name_not_empty CHECK (char_length(trim(vaccine_name)) > 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_vaccinations_next_dose_valid'
+      AND conrelid = 'public.vaccinations'::regclass
+  ) THEN
+    ALTER TABLE public.vaccinations
+      ADD CONSTRAINT chk_vaccinations_next_dose_valid CHECK (next_dose_date >= application_date);
+  END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_vaccinations_pet_id ON public.vaccinations (pet_id);
+CREATE INDEX IF NOT EXISTS idx_vaccinations_next_dose_date ON public.vaccinations (next_dose_date);
+
+DROP TRIGGER IF EXISTS trg_vaccinations_updated_at ON public.vaccinations;
 CREATE TRIGGER trg_vaccinations_updated_at
   BEFORE UPDATE ON public.vaccinations
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
 
 -- =============================================================================
--- PARTE 2: Row Level Security (RLS) y políticas para usuarios autenticados
+-- 4. Sincronización automática de perfiles y usuarios existentes
 -- =============================================================================
 
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  INSERT INTO public.profiles (id, full_name, role)
+  VALUES (
+    NEW.id,
+    COALESCE(
+      NULLIF(pg_catalog.btrim(NEW.raw_user_meta_data->>'full_name'), ''),
+      NULLIF(pg_catalog.split_part(COALESCE(NEW.email, ''), '@', 1), ''),
+      'Usuario'
+    ),
+    'veterinarian'
+  )
+  ON CONFLICT (id) DO NOTHING;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_new_user();
+
+-- Crear perfiles faltantes para cuentas ya existentes en auth.users.
+-- Todos reciben el rol predeterminado 'veterinarian'; ningún usuario se
+-- promueve automáticamente a 'admin'.
+INSERT INTO public.profiles (id, full_name, role)
+SELECT
+  u.id,
+  COALESCE(
+    NULLIF(pg_catalog.btrim(u.raw_user_meta_data->>'full_name'), ''),
+    NULLIF(pg_catalog.split_part(COALESCE(u.email, ''), '@', 1), ''),
+    'Usuario'
+  ),
+  'veterinarian'
+FROM auth.users u
+LEFT JOIN public.profiles p ON p.id = u.id
+WHERE p.id IS NULL
+ON CONFLICT (id) DO NOTHING;
+
+-- =============================================================================
+-- 5. Funciones auxiliares seguras para verificación de roles en RLS
+-- =============================================================================
+
+CREATE OR REPLACE FUNCTION public.current_user_role()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT p.role
+  FROM public.profiles p
+  WHERE p.id = auth.uid()
+  LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.current_user_role() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.current_user_role() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.has_clinical_role()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles p
+    WHERE p.id = auth.uid()
+      AND p.role IN ('admin', 'veterinarian')
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.has_clinical_role() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.has_clinical_role() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles p
+    WHERE p.id = auth.uid()
+      AND p.role = 'admin'
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
+
+-- =============================================================================
+-- 6. Row Level Security (RLS) y políticas definitivas por roles
+-- =============================================================================
+
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.veterinarians ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.consultations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pet_allergies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vaccinations ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Usuarios autenticados pueden gestionar clients"
+-- Eliminar posibles políticas permisivas de versiones anteriores
+DROP POLICY IF EXISTS "Usuarios autenticados pueden gestionar clients" ON public.clients;
+DROP POLICY IF EXISTS "Usuarios autenticados pueden gestionar pets" ON public.pets;
+DROP POLICY IF EXISTS "Usuarios autenticados pueden gestionar appointments" ON public.appointments;
+DROP POLICY IF EXISTS "Usuarios autenticados pueden gestionar consultations" ON public.consultations;
+DROP POLICY IF EXISTS "Usuarios autenticados pueden gestionar pet_allergies" ON public.pet_allergies;
+DROP POLICY IF EXISTS "Usuarios autenticados pueden gestionar vaccinations" ON public.vaccinations;
+
+DROP POLICY IF EXISTS "authenticated_manage_clients" ON public.clients;
+DROP POLICY IF EXISTS "authenticated_manage_pets" ON public.pets;
+DROP POLICY IF EXISTS "authenticated_manage_appointments" ON public.appointments;
+DROP POLICY IF EXISTS "authenticated_manage_consultations" ON public.consultations;
+DROP POLICY IF EXISTS "authenticated_manage_pet_allergies" ON public.pet_allergies;
+DROP POLICY IF EXISTS "authenticated_manage_vaccinations" ON public.vaccinations;
+
+-- profiles: cada usuario autenticado solo puede leer su propio perfil;
+-- no se permite crear, actualizar ni eliminar perfiles desde el frontend.
+DROP POLICY IF EXISTS "profiles_select_own" ON public.profiles;
+CREATE POLICY "profiles_select_own"
+  ON public.profiles
+  FOR SELECT
+  TO authenticated
+  USING (id = auth.uid());
+
+-- veterinarians: ambos roles clínicos pueden consultar (incluidos inactivos
+-- para citas históricas); únicamente admin puede registrar o editar.
+DROP POLICY IF EXISTS "veterinarians_select_clinical_roles" ON public.veterinarians;
+CREATE POLICY "veterinarians_select_clinical_roles"
+  ON public.veterinarians
+  FOR SELECT
+  TO authenticated
+  USING (public.has_clinical_role());
+
+DROP POLICY IF EXISTS "veterinarians_insert_admin" ON public.veterinarians;
+CREATE POLICY "veterinarians_insert_admin"
+  ON public.veterinarians
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (public.is_admin());
+
+DROP POLICY IF EXISTS "veterinarians_update_admin" ON public.veterinarians;
+CREATE POLICY "veterinarians_update_admin"
+  ON public.veterinarians
+  FOR UPDATE
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+-- Tablas operativas: acceso CRUD completo para usuarios con rol admin o veterinarian.
+-- Los usuarios sin sesión o sin perfil válido no tienen acceso.
+DROP POLICY IF EXISTS "clients_clinical_roles_all" ON public.clients;
+CREATE POLICY "clients_clinical_roles_all"
   ON public.clients
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_clinical_role())
+  WITH CHECK (public.has_clinical_role());
 
-CREATE POLICY "Usuarios autenticados pueden gestionar pets"
+DROP POLICY IF EXISTS "pets_clinical_roles_all" ON public.pets;
+CREATE POLICY "pets_clinical_roles_all"
   ON public.pets
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_clinical_role())
+  WITH CHECK (public.has_clinical_role());
 
-CREATE POLICY "Usuarios autenticados pueden gestionar appointments"
+DROP POLICY IF EXISTS "appointments_clinical_roles_all" ON public.appointments;
+CREATE POLICY "appointments_clinical_roles_all"
   ON public.appointments
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_clinical_role())
+  WITH CHECK (public.has_clinical_role());
 
-CREATE POLICY "Usuarios autenticados pueden gestionar consultations"
+DROP POLICY IF EXISTS "consultations_clinical_roles_all" ON public.consultations;
+CREATE POLICY "consultations_clinical_roles_all"
   ON public.consultations
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_clinical_role())
+  WITH CHECK (public.has_clinical_role());
 
-CREATE POLICY "Usuarios autenticados pueden gestionar pet_allergies"
+DROP POLICY IF EXISTS "pet_allergies_clinical_roles_all" ON public.pet_allergies;
+CREATE POLICY "pet_allergies_clinical_roles_all"
   ON public.pet_allergies
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_clinical_role())
+  WITH CHECK (public.has_clinical_role());
 
-CREATE POLICY "Usuarios autenticados pueden gestionar vaccinations"
+DROP POLICY IF EXISTS "vaccinations_clinical_roles_all" ON public.vaccinations;
+CREATE POLICY "vaccinations_clinical_roles_all"
   ON public.vaccinations
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_clinical_role())
+  WITH CHECK (public.has_clinical_role());
 
 COMMIT;
