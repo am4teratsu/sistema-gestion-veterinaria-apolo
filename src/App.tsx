@@ -5,6 +5,7 @@ import { RoleRoute } from './components/RoleRoute';
 import { AuthProvider } from './contexts/AuthContext';
 import { AppointmentsPage } from './pages/AppointmentsPage';
 import { ClientsPage } from './pages/ClientsPage';
+import { GroomingPage } from './pages/GroomingPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { PetsPage } from './pages/PetsPage';
@@ -23,6 +24,7 @@ export function App() {
               <Route index element={<WelcomePage />} />
               <Route path="tutores" element={<ClientsPage />} />
               <Route path="mascotas" element={<PetsPage />} />
+              <Route path="grooming" element={<GroomingPage />} />
               <Route path="citas" element={<AppointmentsPage />} />
               <Route
                 path="historial-clinico"
