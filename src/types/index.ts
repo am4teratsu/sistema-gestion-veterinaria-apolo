@@ -19,6 +19,8 @@ export interface NavItem {
     | 'calendar'
     | 'clipboard'
     | 'syringe'
+    | 'scissors'
+    | 'pill'
     | 'stethoscope';
   adminOnly?: boolean;
 }

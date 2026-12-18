@@ -11,6 +11,7 @@ import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { PetsPage } from './pages/PetsPage';
 import { VeterinariansPage } from './pages/VeterinariansPage';
 import { WelcomePage } from './pages/WelcomePage';
+import { MedicationsPage } from './pages/MedicationsPage';
 
 export function App() {
   return (
@@ -48,6 +49,7 @@ export function App() {
               />
               <Route element={<RoleRoute allowedRoles={['admin']} />}>
                 <Route path="veterinarios" element={<VeterinariansPage />} />
+                <Route path="inventario" element={<MedicationsPage/>} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

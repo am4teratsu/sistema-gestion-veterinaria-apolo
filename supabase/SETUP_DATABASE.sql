@@ -1,18 +1,3 @@
--- =============================================================================
--- SETUP_DATABASE.sql — Instalador y actualizador único de base de datos
--- Sistema de Gestión Clínica y Control Epidemiológico Veterinario Apolo
---
--- Este único archivo SQL es idempotente y funciona para:
---   1. Instalaciones nuevas en una base de datos vacía.
---   2. Actualizaciones seguras de instalaciones anteriores de Apolo (sin perder
---      registros existentes ni sobrescribir roles ya asignados).
---   3. Re-ejecuciones sobre una base de datos ya actualizada (sin duplicar
---      tablas, columnas, restricciones, índices, triggers ni políticas).
---
--- Se ejecuta dentro de una transacción para evitar cambios parciales si ocurre
--- algún error o si se detecta una estructura incompatible.
--- =============================================================================
-
 BEGIN;
 
 -- =============================================================================
@@ -832,4 +817,141 @@ CREATE POLICY "vaccinations_clinical_roles_all"
   USING (public.has_clinical_role())
   WITH CHECK (public.has_clinical_role());
 
+CREATE TABLE IF NOT EXISTS public.medications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  presentation TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  current_stock INTEGER NOT NULL DEFAULT 0,
+  min_stock INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT chk_medications_name_not_empty CHECK (char_length(trim(name)) > 0),
+  CONSTRAINT chk_medications_presentation_not_empty CHECK (char_length(trim(presentation)) > 0),
+  CONSTRAINT chk_medications_unit_not_empty CHECK (char_length(trim(unit)) > 0),
+  CONSTRAINT chk_medications_current_stock_non_negative CHECK (current_stock >= 0),
+  CONSTRAINT chk_medications_min_stock_non_negative CHECK (min_stock >= 0)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_medications_name_presentation
+  ON public.medications (lower(trim(name)), lower(trim(presentation)));
+
+DROP TRIGGER IF EXISTS trg_medications_updated_at ON public.medications;
+CREATE TRIGGER trg_medications_updated_at
+  BEFORE UPDATE ON public.medications
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.medication_movements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  medication_id UUID NOT NULL REFERENCES public.medications(id) ON DELETE RESTRICT,
+  movement_type TEXT NOT NULL,
+  quantity INTEGER NOT NULL,
+  reason TEXT,
+  performed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT chk_medication_movements_type_valid CHECK (movement_type IN ('entrada', 'salida', 'merma')),
+  CONSTRAINT chk_medication_movements_qty_positive CHECK (quantity > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_medication_movements_medication_id
+  ON public.medication_movements (medication_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION public.register_medication_movement(
+  p_medication_id UUID,
+  p_movement_type TEXT,
+  p_quantity INTEGER,
+  p_reason TEXT DEFAULT NULL
+)
+RETURNS public.medications
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_med public.medications%ROWTYPE;
+  v_new_stock INTEGER;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Acceso denegado: solo el administrador puede registrar movimientos de inventario.';
+  END IF;
+
+  IF p_movement_type NOT IN ('entrada', 'salida', 'merma') THEN
+    RAISE EXCEPTION 'Tipo de movimiento inválido: %', p_movement_type;
+  END IF;
+
+  IF p_quantity IS NULL OR p_quantity <= 0 THEN
+    RAISE EXCEPTION 'La cantidad del movimiento debe ser mayor a 0.';
+  END IF;
+
+  SELECT *
+  INTO v_med
+  FROM public.medications
+  WHERE id = p_medication_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'El medicamento seleccionado no existe.';
+  END IF;
+
+  IF p_movement_type = 'entrada' THEN
+    v_new_stock := v_med.current_stock + p_quantity;
+  ELSE
+    IF v_med.current_stock < p_quantity THEN
+      RAISE EXCEPTION 'Stock insuficiente: disponible % %, se intentó descontar %.',
+        v_med.current_stock, v_med.unit, p_quantity;
+    END IF;
+    v_new_stock := v_med.current_stock - p_quantity;
+  END IF;
+
+  UPDATE public.medications
+  SET current_stock = v_new_stock
+  WHERE id = p_medication_id
+  RETURNING * INTO v_med;
+
+  INSERT INTO public.medication_movements (
+    medication_id,
+    movement_type,
+    quantity,
+    reason,
+    performed_by
+  )
+  VALUES (
+    p_medication_id,
+    p_movement_type,
+    p_quantity,
+    NULLIF(pg_catalog.btrim(COALESCE(p_reason, '')), ''),
+    auth.uid()
+  );
+
+  RETURN v_med;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.register_medication_movement(UUID, TEXT, INTEGER, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.register_medication_movement(UUID, TEXT, INTEGER, TEXT) TO authenticated;
+
+ALTER TABLE public.medications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.medication_movements ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "medications_admin_all" ON public.medications;
+CREATE POLICY "medications_admin_all"
+  ON public.medications
+  FOR ALL
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+DROP POLICY IF EXISTS "medication_movements_admin_all" ON public.medication_movements;
+CREATE POLICY "medication_movements_admin_all"
+  ON public.medication_movements
+  FOR ALL
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.medications TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.medication_movements TO authenticated;
+
+COMMIT;
 COMMIT;

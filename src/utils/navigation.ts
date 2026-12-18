@@ -38,6 +38,19 @@ export const NAV_ITEMS: NavItem[] = [
     iconName: 'syringe',
   },
   {
+    path: '/grooming',
+    label: 'Grooming',
+    subtitle: 'Servicios de baño y estética',
+    iconName: 'scissors',
+  },
+  {
+    path: '/inventario',
+    label: 'Inventario',
+    subtitle: 'Control de medicamentos y stock',
+    iconName: 'pill',
+    adminOnly: true,
+  },
+  {
     path: '/veterinarios',
     label: 'Veterinarios',
     subtitle: 'Gestión de profesionales',
