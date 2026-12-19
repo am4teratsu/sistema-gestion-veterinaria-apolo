@@ -162,3 +162,8 @@ Definidos en `package.json`:
 - **Credenciales y variables de entorno:** El archivo `.gitignore` excluye `.env`, `.env.*` y `*.local` (manteniendo únicamente `.env.example` como plantilla con valores ficticios). El frontend solo usa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`; nunca se utiliza `service_role`.
 - **Control de acceso mediante RLS:** Las tablas están protegidas en PostgreSQL mediante políticas basadas en `public.is_admin()` y `public.has_clinical_role()`.
 - **Separación de roles:** Solo el rol `admin` puede acceder a `/veterinarios` e insertar o actualizar registros en `public.veterinarians`. Los usuarios con rol `veterinarian` solo pueden consultar el catálogo y gestionar clientes, mascotas y citas. Ningún usuario puede modificar su propio rol desde la interfaz web.
+---
+
+## 11. Equipo de desarrollo
+
+- [coral2720](https://github.com/coral2720) — Colaborador del proyecto.
