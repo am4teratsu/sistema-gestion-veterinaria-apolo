@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { NavIcon } from '../components/NavIcon';
-import type { NavItem, PetWithOwner } from '../types';
+import type { NavItem, PetWithOwner, Veterinarian } from '../types';
 import { getPets } from '../services/petService';
+import { getVeterinarians } from '../services/veterinarianService';
 import {
   createConsultation,
   createPetAllergy,
@@ -62,6 +63,7 @@ export function ModulePlaceholderPage({
   const usesPetModule = isMedicalHistory || isVaccination;
 
   const [pets, setPets] = useState<PetWithOwner[]>([]);
+  const [veterinarians, setVeterinarians] = useState<Veterinarian[]>([]);
   const [selectedPetId, setSelectedPetId] = useState<string>('');
   const [consultations, setConsultations] = useState<ConsultationRecord[]>([]);
   const [allergies, setAllergies] = useState<PetAllergyRecord[]>([]);
@@ -112,18 +114,26 @@ export function ModulePlaceholderPage({
     setLoadingPets(true);
     setErrorMsg(null);
 
-    getPets()
-      .then((data) => {
+    Promise.all([
+      getPets(),
+      isMedicalHistory ? getVeterinarians(true) : Promise.resolve([]),
+    ])
+      .then(([petsData, vetsData]) => {
         if (!active) return;
-        setPets(data);
-        if (data.length > 0) {
-          setSelectedPetId((prev) => prev || data[0].id);
+        setPets(petsData);
+        if (petsData.length > 0) {
+          setSelectedPetId((prev) => prev || petsData[0].id);
+        }
+        if (isMedicalHistory) {
+          setVeterinarians(vetsData);
         }
       })
       .catch((err: unknown) => {
         if (!active) return;
         setErrorMsg(
-          err instanceof Error ? err.message : 'Error al cargar mascotas.'
+          err instanceof Error
+            ? err.message
+            : 'Error al cargar datos del módulo.'
         );
       })
       .finally(() => {
@@ -133,7 +143,7 @@ export function ModulePlaceholderPage({
     return () => {
       active = false;
     };
-  }, [usesPetModule]);
+  }, [usesPetModule, isMedicalHistory]);
 
   async function refreshHistory(petId: string) {
     setLoadingHistory(true);
@@ -761,9 +771,7 @@ export function ModulePlaceholderPage({
 
               <label style={{ display: 'grid', gap: '4px', fontSize: '0.9rem' }}>
                 <span>Veterinario</span>
-                <input
-                  type="text"
-                  placeholder="Ej. Dr. Mateo Ruiz"
+                <select
                   value={veterinarianName}
                   onChange={(e) => setVeterinarianName(e.target.value)}
                   style={{
@@ -771,7 +779,19 @@ export function ModulePlaceholderPage({
                     borderRadius: '6px',
                     border: '1px solid #cbd5e1',
                   }}
-                />
+                >
+                  <option value="">
+                    {veterinarians.length === 0
+                      ? 'Sin veterinarios activos registrados'
+                      : 'Seleccione un veterinario'}
+                  </option>
+                  {veterinarians.map((vet) => (
+                    <option key={vet.id} value={vet.full_name}>
+                      {vet.full_name}
+                      {vet.specialty ? ` (${vet.specialty})` : ''}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
 
