@@ -2,6 +2,7 @@ import {
   Calendar,
   ClipboardList,
   Home,
+  Network,
   PawPrint,
   Pill,
   Scissors,
@@ -24,6 +25,7 @@ const ICON_MAP = {
   clipboard: ClipboardList,
   syringe: Syringe,
   scissors: Scissors,
+  network: Network,
   pill: Pill,
   stethoscope: Stethoscope,
 } as const;

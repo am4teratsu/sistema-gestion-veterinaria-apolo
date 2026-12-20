@@ -12,6 +12,7 @@ import { PetsPage } from './pages/PetsPage';
 import { VeterinariansPage } from './pages/VeterinariansPage';
 import { WelcomePage } from './pages/WelcomePage';
 import { MedicationsPage } from './pages/MedicationsPage';
+import { GrpcPetsPage } from './pages/GrpcPetsPage';
 
 export function App() {
   return (
@@ -27,6 +28,7 @@ export function App() {
               <Route path="mascotas" element={<PetsPage />} />
               <Route path="grooming" element={<GroomingPage />} />
               <Route path="citas" element={<AppointmentsPage />} />
+              <Route path="consulta-grpc" element={<GrpcPetsPage />} />
               <Route
                 path="historial-clinico"
                 element={

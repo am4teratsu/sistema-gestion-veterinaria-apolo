@@ -20,6 +20,7 @@ export interface NavItem {
     | 'clipboard'
     | 'syringe'
     | 'scissors'
+    | 'network'
     | 'pill'
     | 'stethoscope';
   adminOnly?: boolean;

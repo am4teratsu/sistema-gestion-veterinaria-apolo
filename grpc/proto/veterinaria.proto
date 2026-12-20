@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package apolo.v1;
+
+// Servicio de consulta requerido por la integración gRPC del sistema Apolo.
+service VeterinariaQueryService {
+  rpc ListPetsByOwner (ListPetsByOwnerRequest) returns (ListPetsByOwnerResponse);
+}
+
+message ListPetsByOwnerRequest {
+  string owner_id = 1;
+}
+
+message Owner {
+  string id = 1;
+  string full_name = 2;
+}
+
+message Pet {
+  string id = 1;
+  string owner_id = 2;
+  string name = 3;
+  string species = 4;
+  optional string breed = 5;
+  optional int32 age_years = 6;
+  optional string sex = 7;
+}
+
+message ListPetsByOwnerResponse {
+  Owner owner = 1;
+  repeated Pet pets = 2;
+}

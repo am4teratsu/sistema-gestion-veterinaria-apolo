@@ -40,6 +40,7 @@ La autenticación se realiza con **Supabase Auth** y la autorización se valida 
 - **Lucide React** (`^1.87.0`)
 - **CSS tradicional** (`src/index.css` y `src/styles/modules.css`, sin Tailwind CSS)
 - **Supabase** (`@supabase/supabase-js` `^2.120.0`), **PostgreSQL**, **Supabase Auth** y **Row Level Security (RLS)**
+- **gRPC** (`@grpc/grpc-js`), **Protocol Buffers** y un gateway local con **Express**
 - **Oxlint** (`^1.94.0`)
 
 ---
@@ -49,6 +50,11 @@ La autenticación se realiza con **Supabase Auth** y la autorización se valida 
 ```text
 ├── docs/
 │   └── PROJECT_CONTEXT.md                     # Documentación interna de contexto y alcance
+├── grpc/
+│   ├── proto/veterinaria.proto                # Contrato del servicio gRPC
+│   ├── server.mjs                             # Servidor de consultas conectado a Supabase
+│   ├── gateway.mjs                            # Cliente gRPC y gateway para el navegador
+│   └── load-proto.mjs                         # Carga compartida del contrato Protobuf
 ├── src/
 │   ├── assets/                                # Recursos gráficos (logo-web.png)
 │   ├── components/                            # Header, Sidebar, Layout, NavIcon, ProtectedRoute, RoleRoute
@@ -138,8 +144,12 @@ Sigue estos pasos en orden para instalar y ejecutar la aplicación en una base d
      ```
 8. **Ejecutar la aplicación:**
    ```bash
-   npm run dev
+   npm run dev:all
    ```
+
+   Este comando inicia el servidor gRPC, el gateway HTTP local y Vite. Abre la
+   URL mostrada por Vite y utiliza el módulo **Consulta gRPC** para recuperar las
+   mascotas de un tutor.
 
 > **Nota sobre cuentas adicionales:** Todo nuevo usuario creado en Supabase Authentication recibe automáticamente el rol `veterinarian`. Ninguna cuenta se promueve a `admin` de forma automática. Si ejecutas `supabase/SETUP_DATABASE.sql` sobre una instalación existente, se conservan todos los datos y roles ya asignados.
 
@@ -151,6 +161,10 @@ Definidos en `package.json`:
 
 - `npm install`: instala las dependencias del proyecto.
 - `npm run dev`: inicia el servidor local de desarrollo con Vite.
+- `npm run grpc:server`: inicia el servicio gRPC en `127.0.0.1:50051`.
+- `npm run grpc:gateway`: inicia el cliente/gateway en `127.0.0.1:3001`.
+- `npm run grpc:test`: comprueba el contrato y la autenticación del servicio.
+- `npm run dev:all`: inicia gRPC, gateway y Vite en una sola terminal.
 - `npm run build`: ejecuta la verificación de tipos TypeScript (`tsc -b`) y genera la compilación de producción.
 - `npm run preview`: previsualiza localmente la compilación de producción.
 - `npm run lint`: ejecuta la verificación estática del código con Oxlint.
@@ -162,8 +176,40 @@ Definidos en `package.json`:
 - **Credenciales y variables de entorno:** El archivo `.gitignore` excluye `.env`, `.env.*` y `*.local` (manteniendo únicamente `.env.example` como plantilla con valores ficticios). El frontend solo usa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`; nunca se utiliza `service_role`.
 - **Control de acceso mediante RLS:** Las tablas están protegidas en PostgreSQL mediante políticas basadas en `public.is_admin()` y `public.has_clinical_role()`.
 - **Separación de roles:** Solo el rol `admin` puede acceder a `/veterinarios` e insertar o actualizar registros en `public.veterinarians`. Los usuarios con rol `veterinarian` solo pueden consultar el catálogo y gestionar clientes, mascotas y citas. Ningún usuario puede modificar su propio rol desde la interfaz web.
+
 ---
 
-## 11. Equipo de desarrollo
+## 11. Servicio gRPC de consulta
+
+El sistema implementa el método `ListPetsByOwner`, definido mediante Protocol
+Buffers en `grpc/proto/veterinaria.proto`. Recibe el UUID de un tutor y devuelve
+sus datos junto con la colección tipada de mascotas asociadas.
+
+```text
+React
+  └─ GET /api/grpc/owners/:ownerId/pets
+       └─ Gateway Node (cliente gRPC)
+            └─ ListPetsByOwner
+                 └─ Servidor gRPC
+                      └─ Supabase / PostgreSQL
+```
+
+El navegador no se conecta directamente al puerto gRPC. El gateway recibe la
+petición de React, invoca el servicio gRPC y transforma la respuesta a JSON para
+la interfaz. El token de la sesión se envía como metadato `authorization`; el
+servidor lo reutiliza al consultar Supabase, por lo que se mantienen las
+políticas RLS. No se utiliza la clave `service_role`.
+
+Para demostrarlo:
+
+1. Ejecuta `npm run dev:all`.
+2. Inicia sesión en Apolo.
+3. Abre **Consulta gRPC**.
+4. Selecciona un tutor y pulsa **Consultar mascotas**.
+5. La tabla resultante corresponde a la respuesta de `ListPetsByOwner`.
+
+---
+
+## 12. Equipo de desarrollo
 
 - [coral2720](https://github.com/coral2720) — Colaborador del proyecto.

@@ -44,6 +44,12 @@ export const NAV_ITEMS: NavItem[] = [
     iconName: 'scissors',
   },
   {
+    path: '/consulta-grpc',
+    label: 'Consulta gRPC',
+    subtitle: 'Mascotas por tutor',
+    iconName: 'network',
+  },
+  {
     path: '/inventario',
     label: 'Inventario',
     subtitle: 'Control de medicamentos y stock',
