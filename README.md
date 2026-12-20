@@ -41,6 +41,7 @@ La autenticación se realiza con **Supabase Auth** y la autorización se valida 
 - **CSS tradicional** (`src/index.css` y `src/styles/modules.css`, sin Tailwind CSS)
 - **Supabase** (`@supabase/supabase-js` `^2.120.0`), **PostgreSQL**, **Supabase Auth** y **Row Level Security (RLS)**
 - **gRPC** (`@grpc/grpc-js`), **Protocol Buffers** y un gateway local con **Express**
+- **SignalR** (`@microsoft/signalr`) y un Hub en **ASP.NET Core 8** para actualizaciones en tiempo real
 - **Oxlint** (`^1.94.0`)
 
 ---
@@ -55,6 +56,9 @@ La autenticación se realiza con **Supabase Auth** y la autorización se valida 
 │   ├── server.mjs                             # Servidor de consultas conectado a Supabase
 │   ├── gateway.mjs                            # Cliente gRPC y gateway para el navegador
 │   └── load-proto.mjs                         # Carga compartida del contrato Protobuf
+├── signalr/
+│   ├── start.mjs                              # Inicia el servidor .NET con .env.local
+│   └── Apolo.Realtime/                        # Hub SignalR y validación de sesión
 ├── src/
 │   ├── assets/                                # Recursos gráficos (logo-web.png)
 │   ├── components/                            # Header, Sidebar, Layout, NavIcon, ProtectedRoute, RoleRoute
@@ -147,9 +151,9 @@ Sigue estos pasos en orden para instalar y ejecutar la aplicación en una base d
    npm run dev:all
    ```
 
-   Este comando inicia el servidor gRPC, el gateway HTTP local y Vite. Abre la
-   URL mostrada por Vite y utiliza el módulo **Consulta gRPC** para recuperar las
-   mascotas de un tutor.
+   Este comando inicia el servidor gRPC, el gateway HTTP local, el Hub SignalR
+   y Vite. Abre la URL mostrada por Vite y utiliza el módulo **Consulta gRPC**
+   para recuperar las mascotas de un tutor.
 
 > **Nota sobre cuentas adicionales:** Todo nuevo usuario creado en Supabase Authentication recibe automáticamente el rol `veterinarian`. Ninguna cuenta se promueve a `admin` de forma automática. Si ejecutas `supabase/SETUP_DATABASE.sql` sobre una instalación existente, se conservan todos los datos y roles ya asignados.
 
@@ -164,7 +168,8 @@ Definidos en `package.json`:
 - `npm run grpc:server`: inicia el servicio gRPC en `127.0.0.1:50051`.
 - `npm run grpc:gateway`: inicia el cliente/gateway en `127.0.0.1:3001`.
 - `npm run grpc:test`: comprueba el contrato y la autenticación del servicio.
-- `npm run dev:all`: inicia gRPC, gateway y Vite en una sola terminal.
+- `npm run signalr:server`: inicia el Hub SignalR en `127.0.0.1:5080`.
+- `npm run dev:all`: inicia gRPC, gateway, SignalR y Vite en una sola terminal.
 - `npm run build`: ejecuta la verificación de tipos TypeScript (`tsc -b`) y genera la compilación de producción.
 - `npm run preview`: previsualiza localmente la compilación de producción.
 - `npm run lint`: ejecuta la verificación estática del código con Oxlint.
@@ -210,6 +215,38 @@ Para demostrarlo:
 
 ---
 
-## 12. Equipo de desarrollo
+## 12. Actualización de citas con SignalR
+
+El módulo de Citas se conecta al Hub `AppointmentHub` de ASP.NET Core. Cuando
+una sesión crea una cita o cambia su estado, publica el evento
+`AppointmentChanged`. El Hub lo transmite a las demás sesiones conectadas y
+estas vuelven a recuperar el listado sin recargar manualmente la página.
+
+```text
+Navegador A cambia una cita
+  └─ PublishAppointmentChange
+       └─ Hub SignalR
+            └─ AppointmentChanged
+                 └─ Navegador B actualiza el listado
+```
+
+El cliente envía el access token de Supabase al conectarse. El Hub valida el
+token contra Supabase Auth antes de aceptar la conexión. Si SignalR no está
+disponible, las operaciones principales siguen guardándose en Supabase; solo se
+pierde la notificación instantánea.
+
+Para demostrarlo:
+
+1. Ejecuta `npm run dev:all`.
+2. Abre Apolo en dos ventanas e inicia sesión en ambas.
+3. Entra en **Citas** en las dos ventanas y verifica el indicador
+   `SignalR: conectado`.
+4. Registra una cita o cambia su estado en la primera ventana.
+5. La segunda ventana actualizará la tabla y mostrará una notificación sin
+   recargar la página.
+
+---
+
+## 13. Equipo de desarrollo
 
 - [coral2720](https://github.com/coral2720) — Colaborador del proyecto.

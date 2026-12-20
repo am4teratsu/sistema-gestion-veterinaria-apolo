@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+**/bin/
+**/obj/
 *.local
 
 # Environment variables and secrets

@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { HubConnection } from '@microsoft/signalr';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   CalendarPlus,
   Check,
   CheckCircle2,
+  Radio,
   Search,
   XCircle,
 } from 'lucide-react';
@@ -17,6 +19,12 @@ import {
   getVeterinarians,
   updateAppointmentStatus,
 } from '../services';
+import {
+  createAppointmentRealtimeConnection,
+  publishAppointmentChange,
+  stopAppointmentRealtimeConnection,
+  type RealtimeConnectionStatus,
+} from '../services/signalRService';
 import type {
   AppointmentStatus,
   AppointmentWithDetails,
@@ -73,6 +81,10 @@ export function AppointmentsPage() {
   );
   const [submitting, setSubmitting] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const realtimeConnectionRef = useRef<HubConnection | null>(null);
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeConnectionStatus>('connecting');
+  const [realtimeMessage, setRealtimeMessage] = useState<string | null>(null);
 
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -112,6 +124,54 @@ export function AppointmentsPage() {
 
     return () => {
       active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+
+    void createAppointmentRealtimeConnection(
+      async (event) => {
+        try {
+          const refreshedAppointments = await getAppointments();
+          if (!disposed) {
+            setAppointments(refreshedAppointments);
+            setRealtimeMessage(
+              event.action === 'created'
+                ? `Nueva cita de ${event.petName || 'una mascota'} recibida en tiempo real.`
+                : `La cita de ${event.petName || 'una mascota'} cambió a ${event.status}.`
+            );
+          }
+        } catch {
+          if (!disposed) {
+            setRealtimeMessage(
+              'Se recibió una notificación, pero no se pudo actualizar el listado.'
+            );
+          }
+        }
+      },
+      (status) => {
+        if (!disposed) setRealtimeStatus(status);
+      }
+    )
+      .then((connection) => {
+        if (disposed) {
+          void stopAppointmentRealtimeConnection(connection);
+          return;
+        }
+        realtimeConnectionRef.current = connection;
+      })
+      .catch(() => {
+        if (!disposed) setRealtimeStatus('disconnected');
+      });
+
+    return () => {
+      disposed = true;
+      const connection = realtimeConnectionRef.current;
+      realtimeConnectionRef.current = null;
+      if (connection) {
+        void stopAppointmentRealtimeConnection(connection);
+      }
     };
   }, []);
 
@@ -217,6 +277,15 @@ export function AppointmentsPage() {
         type: 'success',
         message: 'Cita agendada correctamente con estado Programada.',
       });
+      void publishAppointmentChange(realtimeConnectionRef.current, {
+        appointmentId: created.id,
+        action: 'created',
+        status: created.status,
+        petName:
+          created.pet?.name ||
+          pets.find((pet) => pet.id === created.pet_id)?.name ||
+          '',
+      });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -241,6 +310,12 @@ export function AppointmentsPage() {
       setFeedback({
         type: 'success',
         message: `Cita actualizada a estado ${nextStatus}.`,
+      });
+      void publishAppointmentChange(realtimeConnectionRef.current, {
+        appointmentId: updated.id,
+        action: 'status-updated',
+        status: updated.status,
+        petName: updated.pet?.name || '',
       });
     } catch (err) {
       setFeedback({
@@ -277,6 +352,32 @@ export function AppointmentsPage() {
 
   return (
     <div className="module-page">
+      <div
+        className={`alert ${
+          realtimeStatus === 'connected' ? 'alert--success' : 'alert--error'
+        }`}
+        role="status"
+      >
+        <Radio size={18} aria-hidden="true" />
+        <span>
+          SignalR:{' '}
+          {realtimeStatus === 'connected'
+            ? 'conectado; las citas se actualizarán en tiempo real.'
+            : realtimeStatus === 'connecting'
+              ? 'conectando...'
+              : realtimeStatus === 'reconnecting'
+                ? 'reconectando...'
+                : 'desconectado; las operaciones continúan sin notificaciones.'}
+        </span>
+      </div>
+
+      {realtimeMessage && (
+        <div className="alert alert--success" role="status">
+          <Radio size={18} aria-hidden="true" />
+          <span>{realtimeMessage}</span>
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`alert ${

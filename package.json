@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:all": "concurrently -k -n GRPC,GATEWAY,WEB \"npm:grpc:server\" \"npm:grpc:gateway\" \"npm:dev\"",
+    "dev:all": "concurrently -k -n GRPC,GATEWAY,SIGNALR,WEB \"npm:grpc:server\" \"npm:grpc:gateway\" \"npm:signalr:server\" \"npm:dev\"",
     "grpc:server": "node grpc/server.mjs",
     "grpc:gateway": "node grpc/gateway.mjs",
     "grpc:test": "node grpc/smoke-test.mjs",
+    "signalr:server": "node signalr/start.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"
@@ -16,6 +17,7 @@
   "dependencies": {
     "@grpc/grpc-js": "^1.14.0",
     "@grpc/proto-loader": "^0.8.0",
+    "@microsoft/signalr": "^10.0.0",
     "@supabase/supabase-js": "^2.120.0",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
